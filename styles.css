@@ -1,8 +1,33 @@
 .pml-code-block {
+	position: relative;
 	background: var(--code-background);
 	border-radius: var(--code-radius, 4px);
 	padding: 0.75em 1em;
 	overflow-x: auto;
+}
+
+.pml-code-block .pml-copy-button {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	opacity: 0;
+	transition: opacity 120ms ease;
+	padding: 4px 6px;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s, 4px);
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.pml-code-block:hover .pml-copy-button,
+.pml-code-block .pml-copy-button:focus-visible {
+	opacity: 1;
+}
+
+.pml-code-block .pml-copy-button:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
 }
 
 .pml-code-block code {

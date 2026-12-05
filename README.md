@@ -1,6 +1,6 @@
 # PML Syntax Highlighting for Obsidian
 
-Colors AVEVA PML (Programmable Macro Language, PML1 and PML2) code: ` ```pml ` fenced blocks in notes (Reading mode and Live Preview), and raw `.pml`, `.pmlobj`, `.pmlfnc`, `.pmlfrm`, `.pmlmac`, `.pmlcmd` files opened directly. Also folds PML blocks.
+Colors AVEVA PML (Programmable Macro Language, PML1 and PML2) code: ` ```pml ` and ` ```pml2 ` fenced blocks in notes (Reading mode and Live Preview), and raw `.pml`, `.pmlobj`, `.pmlfnc`, `.pmlfrm`, `.pmlmac`, `.pmlcmd`, `.mac` files opened directly. Also folds PML blocks.
 
 ![PML syntax highlighting in light and dark themes](docs/preview.png)
 
@@ -8,16 +8,18 @@ Colors AVEVA PML (Programmable Macro Language, PML1 and PML2) code: ` ```pml ` f
 
 ## Coverage
 
-- Comments (`$* ...`)
+- Comments (`$* ...` and `-- ...`, ignored inside strings)
 - Strings (`'...'`, `|...|`)
-- Local variables (`!var`) and global variables (`!!var`)
+- Local variables (`!var`, `$!var`) and global variables (`!!var`, `$!!var`)
+- PML1 `$` directives (`$P`, `$M`, `$R`, ...)
 - UDA/attribute references (`:attribute`)
-- Keywords (`define`, `method`, `endmethod`, `if/then/endif`, `do/enddo`, `handle any/endhandle`, …)
-- Built-in types (`STRING`, `ARRAY`, `REAL`, `DBREF`, …), plus user-defined extra type words (module-specific DB elements)
+- Keywords and word operators (`define`, `method`, `endmethod`, `if/then/endif`, `do/enddo`, `handle any/endhandle`, `eq/neq/lt/gt`, `true/false/unset`, ...)
+- Built-in types (`STRING`, `ARRAY`, `REAL`, `DBREF`, ...), plus user-defined extra type words (module-specific DB elements)
 - Numbers
 - Method and member names after a `.` (`!obj.method()`, `!!ce.owner.name`, `define method .foo()`)
-- Raw `.pml`-family files open in their own editable view (line numbers, undo/redo, same highlighting)
+- Raw `.pml`-family and `.mac` files open in their own editable view (line numbers, Tab indentation, bracket matching, Fold/Unfold All actions, undo/redo, live settings refresh)
 - Code folding for `if/endif`, `do/enddo`, `define method|function|object/end...`, `setup form/endsetup`, `handle/endhandle`, in both fenced blocks and raw files
+- Copy button on rendered PML code blocks in Reading mode
 - Settings tab: toggle Reading mode / Live Preview / raw-file highlighting / folding independently, per-category color overrides
 
 Not a language server: no autocompletion, no error diagnostics, no cross-file symbol resolution. Visual coloring plus light editing aids (folding, an editable raw-file view).

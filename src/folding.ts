@@ -26,7 +26,7 @@ export const FOLD_CLOSE_RE = /^(endif|enddo|endmethod|endfunction|endobject|ends
 export const FOLD_CLOSE_ANYWHERE_RE = /\b(endif|enddo|endmethod|endfunction|endobject|endsetup|endhandle)\b/i;
 
 export function isPmlFenceStart(text: string): boolean {
-	return /^```+\s*pml\s*$/i.test(text.trim());
+	return /^```+\s*pml2?\s*$/i.test(text.trim());
 }
 
 export function isPmlFenceEnd(text: string): boolean {

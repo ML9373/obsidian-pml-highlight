@@ -1,4 +1,4 @@
-import { App, Plugin, PluginSettingTab, Setting, SettingDefinitionItem, TextFileView, WorkspaceLeaf } from "obsidian";
+import { App, Plugin, PluginSettingTab, Setting, SettingDefinitionItem, TextFileView, WorkspaceLeaf, setIcon } from "obsidian";
 import {
 	EditorView,
 	Decoration,
@@ -8,15 +8,17 @@ import {
 	keymap,
 	lineNumbers,
 	highlightActiveLine,
+	highlightActiveLineGutter,
 } from "@codemirror/view";
-import { Compartment, EditorState, RangeSetBuilder, Text } from "@codemirror/state";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { foldService, foldGutter, foldKeymap } from "@codemirror/language";
+import { Compartment, EditorState, RangeSetBuilder, StateEffect } from "@codemirror/state";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { bracketMatching, foldAll, foldGutter, foldKeymap, foldService, unfoldAll } from "@codemirror/language";
 import { parseExtraTypes, tokenizePmlLine } from "./tokenizer";
 import { computeFoldRange, isPmlFenceStart, isPmlFenceEnd } from "./folding";
 
 const PML_FILE_VIEW_TYPE = "pml-file-view";
-const PML_FILE_EXTENSIONS = ["pml", "pmlobj", "pmlfnc", "pmlfrm", "pmlmac", "pmlcmd"];
+const PML_FILE_EXTENSIONS = ["pml", "pmlobj", "pmlfnc", "pmlfrm", "pmlmac", "pmlcmd", "mac"];
+const refreshPmlEffect = StateEffect.define<null>();
 
 // Token, KEYWORDS, TYPES, parseExtraTypes and tokenizePmlLine live in ./tokenizer
 
@@ -40,7 +42,7 @@ interface TokenColorSetting {
 interface PmlSettings {
 	enableLivePreview: boolean;
 	enableReadingMode: boolean;
-	/** Highlighting for raw .pml/.pmlobj/.pmlfnc/.pmlfrm/.pmlmac/.pmlcmd files opened directly (not fenced blocks). */
+	/** Highlighting for raw .pml/.pmlobj/.pmlfnc/.pmlfrm/.pmlmac/.pmlcmd/.mac files opened directly (not fenced blocks). */
 	enableFileHighlighting: boolean;
 	/** Code folding for if/do/define/setup form/handle blocks, in fenced blocks and raw files alike. */
 	enableFolding: boolean;
@@ -64,7 +66,7 @@ const TOKEN_META: { key: TokenKey; cls: string; label: string; defaultColor: str
 	{ key: "keyword", cls: "pml-keyword", label: "Keywords (define, if, do...)", defaultColor: "#a626a4" },
 	{ key: "type", cls: "pml-type", label: "Types (STRING, ARRAY, PIPE...)", defaultColor: "#4078f2" },
 	{ key: "string", cls: "pml-string", label: "Strings ('...', |...|)", defaultColor: "#50a14f" },
-	{ key: "comment", cls: "pml-comment", label: "Comments ($* ...)", defaultColor: "#a0a0a0" },
+	{ key: "comment", cls: "pml-comment", label: "Comments ($* / --)", defaultColor: "#a0a0a0" },
 	{ key: "varLocal", cls: "pml-var-local", label: "Local variables (!var)", defaultColor: "#c18401" },
 	{ key: "varGlobal", cls: "pml-var-global", label: "Global variables (!!var)", defaultColor: "#e45649" },
 	{ key: "uda", cls: "pml-uda", label: "UDA (:attribute)", defaultColor: "#0184bc" },
@@ -109,11 +111,23 @@ const DEFAULT_SETTINGS: PmlSettings = {
 };
 
 // Order matters: strings, then !!global / !local, then :uda, then numbers, then words, then whitespace/other.
-/** Reading mode: ```pml fenced code block processor. */
+/** Reading mode: ```pml and ```pml2 fenced code block processor. */
 export function renderPmlBlock(source: string, el: HTMLElement, settings: PmlSettings) {
 	const pre = el.createEl("pre", { cls: "pml-code-block" });
+	const normalized = source.replace(/\r\n/g, "\n").replace(/\n$/, "");
+	const copyBtn = pre.createEl("button", {
+		cls: "pml-copy-button clickable-icon",
+		attr: { "aria-label": "Copy code" },
+	});
+	setIcon(copyBtn, "copy");
+	copyBtn.addEventListener("click", () => {
+		void navigator.clipboard.writeText(normalized).then(() => {
+			setIcon(copyBtn, "check");
+			window.setTimeout(() => setIcon(copyBtn, "copy"), 1500);
+		});
+	});
 	const code = pre.createEl("code");
-	const lines = source.replace(/\n$/, "").split("\n");
+	const lines = normalized.split("\n");
 	const extraTypes = settings.enableReadingMode ? parseExtraTypes(settings.extraTypes) : new Set<string>();
 	lines.forEach((line, i) => {
 		if (!settings.enableReadingMode) {
@@ -197,7 +211,10 @@ function createPmlViewPlugin(plugin: PmlHighlightPlugin, wholeFile = false) {
 				this.decorations = buildPmlDecorations(view, plugin.settings, wholeFile);
 			}
 			update(update: ViewUpdate) {
-				if (update.docChanged || update.viewportChanged) {
+				const forceRefresh = update.transactions.some((tr) =>
+					tr.effects.some((e) => e.is(refreshPmlEffect))
+				);
+				if (update.docChanged || update.viewportChanged || forceRefresh) {
 					this.decorations = buildPmlDecorations(update.view, plugin.settings, wholeFile);
 				}
 			}
@@ -267,14 +284,15 @@ class PmlFileView extends TextFileView {
 		}
 	}
 
-	/** Re-applies gutter size/color vars and reconfigures the line-number/fold-arrow gutters live, without reopening the file. */
-	reconfigureGutters() {
+	/** Re-applies gutter size/color vars, reconfigures gutters, and rebuilds syntax decorations live without reopening the file. */
+	refresh() {
 		if (!this.editorView) return;
 		this.applyGutterStyleVars();
 		this.editorView.dispatch({
 			effects: [
 				this.lineNumbersCompartment.reconfigure(this.plugin.settings.showLineNumbers ? [lineNumbers()] : []),
 				this.foldGutterCompartment.reconfigure(this.plugin.settings.enableFolding ? [foldGutter()] : []),
+				refreshPmlEffect.of(null),
 			],
 		});
 	}
@@ -282,6 +300,12 @@ class PmlFileView extends TextFileView {
 	async onOpen() {
 		this.contentEl.addClass("pml-file-view");
 		this.applyGutterStyleVars();
+		this.addAction("chevrons-down-up", "Fold all blocks", () => {
+			if (this.editorView) foldAll(this.editorView);
+		});
+		this.addAction("chevrons-up-down", "Unfold all blocks", () => {
+			if (this.editorView) unfoldAll(this.editorView);
+		});
 		this.editorView = new EditorView({
 			parent: this.contentEl,
 			state: EditorState.create({
@@ -290,8 +314,10 @@ class PmlFileView extends TextFileView {
 					this.lineNumbersCompartment.of(this.plugin.settings.showLineNumbers ? [lineNumbers()] : []),
 					this.foldGutterCompartment.of(this.plugin.settings.enableFolding ? [foldGutter()] : []),
 					highlightActiveLine(),
+					highlightActiveLineGutter(),
+					bracketMatching(),
 					history(),
-					keymap.of([...defaultKeymap, ...historyKeymap, ...foldKeymap]),
+					keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap, ...foldKeymap]),
 					createPmlViewPlugin(this.plugin, true),
 					createPmlFoldService(this.plugin, true),
 					EditorView.lineWrapping,
@@ -344,7 +370,7 @@ class PmlSettingTab extends PluginSettingTab {
 		return [
 			{
 				name: "Live Preview highlighting",
-				desc: "Highlight ```pml blocks while editing (Live Preview).",
+				desc: "Highlight ```pml and ```pml2 blocks while editing (Live Preview).",
 				render: (setting: Setting) => {
 					setting.addToggle((toggle) =>
 						toggle.setValue(this.plugin.settings.enableLivePreview).onChange(async (value) => {
@@ -357,13 +383,21 @@ class PmlSettingTab extends PluginSettingTab {
 			},
 			{
 				name: "Reading mode highlighting",
-				desc: "Highlight ```pml blocks in Reading mode. A note already open needs to be reopened (or toggled between Reading/Editing) to reflect the change.",
+				desc: "Highlight ```pml and ```pml2 blocks in Reading mode. A note already open needs to be reopened (or toggled between Reading/Editing) to reflect the change.",
 				control: { type: "toggle", key: "enableReadingMode" },
 			},
 			{
 				name: "Raw PML file highlighting",
-				desc: "Highlight .pml, .pmlobj, .pmlfnc, .pmlfrm, .pmlmac and .pmlcmd files opened directly (not just fenced blocks in notes). Requires reopening any already-open file to apply.",
-				control: { type: "toggle", key: "enableFileHighlighting" },
+				desc: "Highlight .pml, .pmlobj, .pmlfnc, .pmlfrm, .pmlmac, .pmlcmd and .mac files opened directly (not just fenced blocks in notes).",
+				render: (setting: Setting) => {
+					setting.addToggle((toggle) =>
+						toggle.setValue(this.plugin.settings.enableFileHighlighting).onChange(async (value) => {
+							this.plugin.settings.enableFileHighlighting = value;
+							await this.plugin.saveSettings();
+							this.plugin.refreshFileViews();
+						})
+					);
+				},
 			},
 			{
 				name: "Code folding",
@@ -381,7 +415,7 @@ class PmlSettingTab extends PluginSettingTab {
 			},
 			{
 				name: "Line numbers (raw PML files)",
-				desc: "Show gutter line numbers when editing .pml, .pmlobj, .pmlfnc, .pmlfrm, .pmlmac and .pmlcmd files directly.",
+				desc: "Show gutter line numbers when editing .pml, .pmlobj, .pmlfnc, .pmlfrm, .pmlmac, .pmlcmd and .mac files directly.",
 				render: (setting: Setting) => {
 					setting.addToggle((toggle) =>
 						toggle.setValue(this.plugin.settings.showLineNumbers).onChange(async (value) => {
@@ -398,7 +432,7 @@ class PmlSettingTab extends PluginSettingTab {
 				items: [
 					{
 						name: "About these settings",
-						desc: "Size and color for the line-number and fold-arrow gutter when editing raw .pml-family files.",
+						desc: "Size and color for the line-number and fold-arrow gutter when editing raw .pml-family and .mac files.",
 					},
 					{
 						name: "Line number size",
@@ -518,7 +552,7 @@ class PmlSettingTab extends PluginSettingTab {
 				items: [
 					{
 						name: "Theme vs custom colors",
-						desc: "Disabled = theme color (default, adapts to light/dark). Enable a color to lock it — Live Preview updates instantly, Reading mode needs the note reopened.",
+						desc: "Disabled = theme color (default, adapts to light/dark). Enable a color to lock it: Live Preview and open raw PML/MAC files update instantly, while Reading mode needs the note reopened.",
 					},
 					...TOKEN_META.map((t) => ({
 						name: t.label,
@@ -528,6 +562,7 @@ class PmlSettingTab extends PluginSettingTab {
 									this.plugin.settings.colors[t.key].enabled = value;
 									await this.plugin.saveSettings();
 									this.app.workspace.updateOptions();
+									this.plugin.refreshFileViews();
 								})
 							);
 							setting.addColorPicker((picker) =>
@@ -535,6 +570,7 @@ class PmlSettingTab extends PluginSettingTab {
 									this.plugin.settings.colors[t.key].color = value;
 									await this.plugin.saveSettings();
 									this.app.workspace.updateOptions();
+									this.plugin.refreshFileViews();
 								})
 							);
 						},
@@ -548,6 +584,7 @@ class PmlSettingTab extends PluginSettingTab {
 									this.plugin.settings.colors = defaultColors();
 									await this.plugin.saveSettings();
 									this.app.workspace.updateOptions();
+									this.plugin.refreshFileViews();
 									this.update();
 								})
 							);
@@ -557,7 +594,7 @@ class PmlSettingTab extends PluginSettingTab {
 			},
 			{
 				name: "Extra types",
-				desc: "Words to color as PML types — useful for DB element types specific to your module (3D Design vs Unified Engineering). Comma or newline separated.",
+				desc: "Words to color as PML types - useful for DB element types specific to your module (3D Design vs Unified Engineering). Comma or newline separated.",
 				render: (setting: Setting) => {
 					setting.addTextArea((text) =>
 						text
@@ -567,6 +604,7 @@ class PmlSettingTab extends PluginSettingTab {
 								this.plugin.settings.extraTypes = value;
 								await this.plugin.saveSettings();
 								this.app.workspace.updateOptions();
+								this.plugin.refreshFileViews();
 							})
 					);
 				},
@@ -582,16 +620,20 @@ export default class PmlHighlightPlugin extends Plugin {
 		await this.loadSettings();
 		this.addSettingTab(new PmlSettingTab(this.app, this));
 
-		this.registerMarkdownCodeBlockProcessor("pml", (source, el) => {
-			renderPmlBlock(source, el, this.settings);
-		});
+		for (const lang of ["pml", "pml2"]) {
+			this.registerMarkdownCodeBlockProcessor(lang, (source, el) => {
+				renderPmlBlock(source, el, this.settings);
+			});
+		}
 		this.registerEditorExtension([createPmlViewPlugin(this), createPmlFoldService(this, false)]);
 
 		this.registerView(PML_FILE_VIEW_TYPE, (leaf) => new PmlFileView(leaf, this));
-		try {
-			this.registerExtensions(PML_FILE_EXTENSIONS, PML_FILE_VIEW_TYPE);
-		} catch {
-			// Another plugin may already own one of these extensions — the core editor still opens the file.
+		for (const ext of PML_FILE_EXTENSIONS) {
+			try {
+				this.registerExtensions([ext], PML_FILE_VIEW_TYPE);
+			} catch {
+				// Another plugin may already own this extension; keep registering the rest.
+			}
 		}
 	}
 
@@ -601,10 +643,10 @@ export default class PmlHighlightPlugin extends Plugin {
 		this.settings.colors = Object.assign({}, defaultColors(), loaded?.colors);
 	}
 
-	/** Applies gutter setting changes to every already-open raw PML file view, no reopen needed. */
+	/** Applies gutter and highlighting setting changes to every already-open raw PML/MAC file view, no reopen needed. */
 	refreshFileViews() {
 		for (const leaf of this.app.workspace.getLeavesOfType(PML_FILE_VIEW_TYPE)) {
-			if (leaf.view instanceof PmlFileView) leaf.view.reconfigureGutters();
+			if (leaf.view instanceof PmlFileView) leaf.view.refresh();
 		}
 	}
 

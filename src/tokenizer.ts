@@ -12,9 +12,11 @@ export interface Token {
 export const KEYWORDS = new Set([
 	"DEFINE", "METHOD", "ENDMETHOD", "OBJECT", "ENDOBJECT", "FUNCTION", "ENDFUNCTION",
 	"IF", "THEN", "ELSEIF", "ELSE", "ENDIF", "DO", "ENDDO", "WHILE", "VALUES", "INDICES",
-	"FROM", "TO", "HANDLE", "ANY", "ELSEHANDLE", "ENDHANDLE", "SKIP", "BREAK", "EXIT",
+	"FROM", "TO", "HANDLE", "ANY", "ELSEHANDLE", "ENDHANDLE", "NONE", "SKIP", "BREAK", "EXIT",
 	"GOLABEL", "LABEL", "RETURN", "MEMBER", "VAR", "NEW", "IMPORT", "USING", "NAMESPACE",
 	"SETUP", "ENDSETUP", "COLLECT", "WITH", "FOR", "ALL", "NOT", "AND", "OR", "IS",
+	"EQ", "NEQ", "NE", "LT", "LE", "LEQ", "GT", "GE", "GEQ",
+	"TRUE", "FALSE", "UNSET", "DEFINED", "UNDEFINED", "ONERROR",
 	"LOCAL", "GLOBAL", "DELETE", "CALL", "CALLBACK",
 ]);
 
@@ -29,26 +31,26 @@ export function parseExtraTypes(raw: string): Set<string> {
 	);
 }
 
-// Order matters: strings, then !!global / !local, then :uda, then numbers, then words, then whitespace/other.
-const TOKEN_RE = /'[^']*'|\|[^|]*\||!!\w+|!\w+|:\w+|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*|\s+|./g;
+// Order matters: strings first (so `$*` or `--` inside a string does not start a comment),
+// then line comments (`$*` and `--`), then macro expansions (`$!!global`, `$!local`) and
+// PML1 `$X` directives (`$P`, `$M`, ...), then `!!global` / `!local`, then `:uda`,
+// then numbers, then words, then whitespace/other.
+const TOKEN_RE =
+	/'[^']*'|\|[^|]*\||\$\*.*$|--.*$|\$!!\w+|\$!\w+|\$[A-Za-z]\b|!!\w+|!\w+|:\w+|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*|\s+|./g;
 
 /**
- * PML has no multi-line strings or block comments (per pml-customization-guide):
- * `$*` starts a line comment, `'...'` / `|...|` are single-line string literals.
- * A per-line tokenizer is therefore sufficient - no cross-line state needed.
+ * PML has no multi-line strings: `$*` and `--` start line comments, `'...'` / `|...|`
+ * are single-line string literals. A per-line tokenizer is therefore sufficient - no
+ * cross-line state needed.
  */
 export function tokenizePmlLine(line: string, extraTypes: Set<string> = new Set()): Token[] {
-	const commentIdx = line.indexOf("$*");
-	const code = commentIdx >= 0 ? line.slice(0, commentIdx) : line;
-	const comment = commentIdx >= 0 ? line.slice(commentIdx) : "";
-
 	const tokens: Token[] = [];
 	let m: RegExpExecArray | null;
 	// Last non-whitespace token seen, so a word can tell whether it follows a `.`
-	// (member access) — PML2 is heavily object-oriented and those names carry meaning.
+	// (member access) - PML2 is heavily object-oriented and those names carry meaning.
 	let prev: string | null = null;
 	TOKEN_RE.lastIndex = 0;
-	while ((m = TOKEN_RE.exec(code))) {
+	while ((m = TOKEN_RE.exec(line))) {
 		const t = m[0];
 		if (/^\s+$/.test(t)) {
 			tokens.push({ text: t, cls: null });
@@ -60,12 +62,20 @@ export function tokenizePmlLine(line: string, extraTypes: Set<string> = new Set(
 			tokens.push({ text: t, cls: "pml-string" });
 			continue;
 		}
-		if (t.startsWith("!!")) {
+		if (t.startsWith("$*") || t.startsWith("--")) {
+			tokens.push({ text: t, cls: "pml-comment" });
+			continue;
+		}
+		if (t.startsWith("$!!") || t.startsWith("!!")) {
 			tokens.push({ text: t, cls: "pml-var-global" });
 			continue;
 		}
-		if (t.startsWith("!")) {
+		if (t.startsWith("$!") || t.startsWith("!")) {
 			tokens.push({ text: t, cls: "pml-var-local" });
+			continue;
+		}
+		if (t.startsWith("$")) {
+			tokens.push({ text: t, cls: "pml-keyword" });
 			continue;
 		}
 		if (t.startsWith(":")) {
@@ -97,6 +107,5 @@ export function tokenizePmlLine(line: string, extraTypes: Set<string> = new Set(
 		}
 		tokens.push({ text: t, cls: "pml-operator" });
 	}
-	if (comment) tokens.push({ text: comment, cls: "pml-comment" });
 	return tokens;
 }

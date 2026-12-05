@@ -62,9 +62,11 @@
 const KEYWORDS = new Set([
   "DEFINE","METHOD","ENDMETHOD","OBJECT","ENDOBJECT","FUNCTION","ENDFUNCTION",
   "IF","THEN","ELSEIF","ELSE","ENDIF","DO","ENDDO","WHILE","VALUES","INDICES",
-  "FROM","TO","HANDLE","ANY","ELSEHANDLE","ENDHANDLE","SKIP","BREAK","EXIT",
+  "FROM","TO","HANDLE","ANY","ELSEHANDLE","ENDHANDLE","NONE","SKIP","BREAK","EXIT",
   "GOLABEL","LABEL","RETURN","MEMBER","VAR","NEW","IMPORT","USING","NAMESPACE",
   "SETUP","ENDSETUP","COLLECT","WITH","FOR","ALL","NOT","AND","OR","IS",
+  "EQ","NEQ","NE","LT","LE","LEQ","GT","GE","GEQ",
+  "TRUE","FALSE","UNSET","DEFINED","UNDEFINED","ONERROR",
   "LOCAL","GLOBAL","DELETE","CALL","CALLBACK",
 ]);
 const TYPES = new Set([
@@ -75,24 +77,24 @@ const EXTRA_TYPES = new Set(
   "PIPE, EQUI, STRU, ZONE, SITE, FUNITE, ENGITE, PBSWLD, COLREL, ATTCOL, EXPCOL, SRCELE, DBVIEW, CRERUL"
     .split(/[,\n]/).map(s => s.trim().toUpperCase()).filter(Boolean)
 );
-const TOKEN_RE = /'[^']*'|\|[^|]*\||!!\w+|!\w+|:\w+|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*|\s+|./g;
+const TOKEN_RE =
+  /'[^']*'|\|[^|]*\||\$\*.*$|--.*$|\$!!\w+|\$!\w+|\$[A-Za-z]\b|!!\w+|!\w+|:\w+|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*|\s+|./g;
 
 function tokenizePmlLine(line) {
-  const commentIdx = line.indexOf("$*");
-  const code = commentIdx >= 0 ? line.slice(0, commentIdx) : line;
-  const comment = commentIdx >= 0 ? line.slice(commentIdx) : "";
   const tokens = [];
   let m;
   let prev = null;
   TOKEN_RE.lastIndex = 0;
-  while ((m = TOKEN_RE.exec(code))) {
+  while ((m = TOKEN_RE.exec(line))) {
     const t = m[0];
     if (/^\s+$/.test(t)) { tokens.push([t, null]); continue; }
     const afterDot = prev === ".";
     prev = t;
     if (t.startsWith("'") || t.startsWith("|")) { tokens.push([t, "pml-string"]); continue; }
-    if (t.startsWith("!!")) { tokens.push([t, "pml-var-global"]); continue; }
-    if (t.startsWith("!")) { tokens.push([t, "pml-var-local"]); continue; }
+    if (t.startsWith("$*") || t.startsWith("--")) { tokens.push([t, "pml-comment"]); continue; }
+    if (t.startsWith("$!!") || t.startsWith("!!")) { tokens.push([t, "pml-var-global"]); continue; }
+    if (t.startsWith("$!") || t.startsWith("!")) { tokens.push([t, "pml-var-local"]); continue; }
+    if (t.startsWith("$")) { tokens.push([t, "pml-keyword"]); continue; }
     if (t.startsWith(":")) { tokens.push([t, "pml-uda"]); continue; }
     if (/^\d/.test(t)) { tokens.push([t, "pml-number"]); continue; }
     if (/^[A-Za-z_]/.test(t)) {
@@ -105,7 +107,6 @@ function tokenizePmlLine(line) {
     }
     tokens.push([t, "pml-operator"]);
   }
-  if (comment) tokens.push([comment, "pml-comment"]);
   return tokens;
 }
 
@@ -173,6 +174,19 @@ endmethod
 define method .CancelCall()
     kill !!mycommandline
 endmethod`,
+  },
+  {
+    title: "3. Real .mac macro (PML1 directives, -- comments, comparisons)",
+    source: `-- Extract DB views and print count
+!dir = |C:\\Temp\\cfg\\|
+!marker = '$* literal inside string'
+var !all COLLECT ALL DBVIEW
+do !x values !all
+    !v = !x.dbref()
+    if (!v.type EQ |DBVIEW| and not unset(!v)) then
+        $P found $!v in $!!ce
+    endif
+enddo`,
   },
 ];
 

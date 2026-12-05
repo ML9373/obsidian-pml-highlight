@@ -79,3 +79,9 @@ test("a fence that closes before the matching closer is malformed and does not f
 	const lines = L("```pml\nif (!a) then\n  !b = 1\n```\nendif");
 	assert.equal(computeFoldRange(lines, 2, false), null);
 });
+
+test("pml2 fences are recognized identically to pml fences", () => {
+	const lines = L("```pml2\nif (!a) then\n  !b = 1\nendif\n```");
+	assert.equal(isInsidePmlFence(lines, 2), true);
+	assert.deepEqual(computeFoldRange(lines, 2, false), { startLine: 2, endLine: 3 });
+});

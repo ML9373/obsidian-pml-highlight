@@ -126,3 +126,85 @@ test("a dot inside a string or comment does not classify a member", () => {
 	assert.deepEqual(classified("'a.b'"), [["'a.b'", "pml-string"]]);
 	assert.deepEqual(classified("$* see !obj.method"), [["$* see !obj.method", "pml-comment"]]);
 });
+
+test("-- starts a line comment that swallows the rest of the line", () => {
+	assert.deepEqual(classified("-- Reads all items for or is"), [
+		["-- Reads all items for or is", "pml-comment"],
+	]);
+	assert.deepEqual(classified("!x = 1 -- inline comment with endif"), [
+		["!x", "pml-var-local"],
+		["=", "pml-operator"],
+		["1", "pml-number"],
+		["-- inline comment with endif", "pml-comment"],
+	]);
+});
+
+test("$* and -- inside string literals do not start comments", () => {
+	assert.deepEqual(classified("!s = '$* not a comment'"), [
+		["!s", "pml-var-local"],
+		["=", "pml-operator"],
+		["'$* not a comment'", "pml-string"],
+	]);
+	assert.deepEqual(classified("!s = |a -- b| $* real comment"), [
+		["!s", "pml-var-local"],
+		["=", "pml-operator"],
+		["|a -- b|", "pml-string"],
+		["$* real comment", "pml-comment"],
+	]);
+});
+
+test("comparison operators, booleans, and state keywords are classified", () => {
+	assert.deepEqual(classified("if (!a EQ 1 and !b NEQ 2 or !c GT 0) then"), [
+		["if", "pml-keyword"],
+		["(", "pml-operator"],
+		["!a", "pml-var-local"],
+		["EQ", "pml-keyword"],
+		["1", "pml-number"],
+		["and", "pml-keyword"],
+		["!b", "pml-var-local"],
+		["NEQ", "pml-keyword"],
+		["2", "pml-number"],
+		["or", "pml-keyword"],
+		["!c", "pml-var-local"],
+		["GT", "pml-keyword"],
+		["0", "pml-number"],
+		[")", "pml-operator"],
+		["then", "pml-keyword"],
+	]);
+	assert.deepEqual(classified("!done = TRUE"), [
+		["!done", "pml-var-local"],
+		["=", "pml-operator"],
+		["TRUE", "pml-keyword"],
+	]);
+	assert.deepEqual(classified("if unset(!x) then"), [
+		["if", "pml-keyword"],
+		["unset", "pml-keyword"],
+		["(", "pml-operator"],
+		["!x", "pml-var-local"],
+		[")", "pml-operator"],
+		["then", "pml-keyword"],
+	]);
+	// Member access still wins over keyword (`!list.Unset()`)
+	assert.deepEqual(classified("!list.Unset()"), [
+		["!list", "pml-var-local"],
+		[".", "pml-operator"],
+		["Unset", "pml-method"],
+		["(", "pml-operator"],
+		[")", "pml-operator"],
+	]);
+});
+
+test("PML1 $ directives and $! / $!! macro expansions are classified", () => {
+	assert.deepEqual(classified("$P views $!n1 in $!!ce"), [
+		["$P", "pml-keyword"],
+		["$!n1", "pml-var-local"],
+		["$!!ce", "pml-var-global"],
+	]);
+	assert.deepEqual(classified("$M /tools/run.mac"), [
+		["$M", "pml-keyword"],
+		["/", "pml-operator"],
+		["/", "pml-operator"],
+		[".", "pml-operator"],
+		["mac", "pml-method"],
+	]);
+});
